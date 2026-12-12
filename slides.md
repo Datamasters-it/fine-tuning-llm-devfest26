@@ -124,6 +124,15 @@ style: |
   section.prereq li[data-bespoke-marp-fragment=active] .more span:nth-child(3n+1) { animation-delay: .05s; }
   section.prereq li[data-bespoke-marp-fragment=active] .more span:nth-child(3n+2) { animation-delay: .15s; }
   section.prereq li[data-bespoke-marp-fragment=active] .more span:nth-child(3n) { animation-delay: .25s; }
+  pre.pc { font-family: 'Geist Mono', Menlo, monospace; font-size: 17px; line-height: 1.45; margin: 0;
+           background: #f7f7f7; border-left: 3px solid var(--line); padding: 14px 20px; }
+  pre.pc .pp { color: #8a8a8a; }
+  pre.pc .cc { color: var(--accent); font-weight: 600; }
+  .legend2 { display: flex; gap: 28px; margin-top: 14px; font-size: .62em; }
+  .legend2 span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px;
+                          margin-right: 8px; vertical-align: middle; }
+  .legend2 .lp { color: #6b6b6b; } .legend2 .lp::before { background: #b0b0b0; }
+  .legend2 .lc { color: var(--accent); } .legend2 .lc::before { background: var(--accent); }
   section { display: flex !important; flex-direction: column !important; }
   section:not(.lead):not(.center) { justify-content: flex-start !important; }
   section.lead, section.center { justify-content: center !important; }
@@ -162,11 +171,9 @@ style: |
 
 ## Giuseppe Mastrandrea
 
-- Insegna informatica all'ITT Panetti-Pitagora di Bari
-- Accompagna le scuole nella trasformazione digitale
-- Formazione per **Data Masters** su IA e IA generativa
-- Google for Education Certified Trainer
-- Formatore certificato in AI etica per la scuola (FAIES)
+<p class="big">Insegnante</p>
+<p class="big">Sviluppatore</p>
+<p class="big">Formatore</p>
 
 </div>
 <div class="qrbox" style="flex:0 0 190px">
@@ -179,13 +186,13 @@ giuseppemastrandrea.github.io
 
 <!-- _class: center -->
 
-### Il notebook
+### Il materiale del workshop
 
-<img src="./img/qr-notebook.svg" style="width:360px;">
+<img src="./img/qr-repo.svg" style="width:360px;">
 
-<p class="note"><a href="https://colab.research.google.com/drive/18fDePWXKEFB2y64HU0ZBSh9NvqdAGW9f?usp=sharing">colab.research.google.com/drive/18fDePWXKEFB2y64HU0ZBSh9NvqdAGW9f</a></p>
+<p class="note"><a href="https://github.com/Datamasters-it/fine-tuning-llm-devfest26">github.com/Datamasters-it/fine-tuning-llm-devfest26</a></p>
 
-<p class="note">Runtime con GPU T4: Runtime → Cambia tipo di runtime</p>
+<p class="note">Slide, pagine interattive e link al notebook Colab · Runtime con GPU T4</p>
 
 ---
 
@@ -201,7 +208,7 @@ giuseppemastrandrea.github.io
 
 ---
 
-### Prima di cominciare · il rango 1/3
+### Prima di cominciare · il rango 1/2
 
 ## Colonna per riga: una matrice quadrata
 
@@ -231,7 +238,7 @@ giuseppemastrandrea.github.io
 
 ---
 
-### Prima di cominciare · il rango 2/3
+### Prima di cominciare · il rango 2/2
 
 ## Tante celle, una sola direzione
 
@@ -254,35 +261,6 @@ giuseppemastrandrea.github.io
 - **Rango 1**: una sola direzione indipendente
 
 <blockquote class="count" style="--d:3.2s">Il rango è il numero di righe (o colonne) che non si ottengono combinando le altre.</blockquote>
-
-</div>
-</div>
-
----
-
-### Prima di cominciare · il rango 3/3
-
-## Il ponte con LoRA
-
-<div class="cols">
-<div style="flex:0 0 640px">
-
-<div class="lr">
-<div class="blk B" style="--d:.2s">B</div>
-<div class="op" style="--d:.7s">·</div>
-<div class="blk A" style="--d:.9s">A</div>
-<div class="op" style="--d:1.4s">=</div>
-<div class="blk W" style="--d:1.6s">ΔW</div>
-</div>
-<p class="note" style="margin-left:4px">B: d×r · A: r×k · ΔW: d×k</p>
-
-</div>
-<div>
-
-- La somma di **r** prodotti colonna per riga ha rango al massimo **r**
-- È la forma di **B·A** in LoRA, con r molto più piccolo di d e k
-
-<p class="count formula" style="--d:2.4s">d·k numeri &nbsp;→&nbsp; r·(d+k) numeri</p>
 
 </div>
 </div>
@@ -399,6 +377,22 @@ giuseppemastrandrea.github.io
 <p class="sub">Otto passi su un blocco di 64 pesi: scala del blocco, livelli NF4,<br>arrotondamento, doppia quantizzazione, forward e backward.</p>
 
 <a class="link" href="./artefatti/come-funziona-qlora.html">Apri la pagina interattiva</a>
+
+---
+
+### LoRA e QLoRA
+
+## Come si memorizza un parametro
+
+| Formato | Bit | Byte per parametro | Struttura | Nel workshop |
+|---|---|---|---|---|
+| **fp32** | 32 | 4 | 1 segno · 8 esponente · 23 mantissa | PEFT crea così gli adapter |
+| **bf16** | 16 | 2 | 1 · 8 · 7: intervallo di fp32, meno precisione | non supportato dalla T4 |
+| **fp16** | 16 | 2 | 1 · 5 · 10: più precisione, intervallo stretto | calcoli e adapter |
+| **8 bit** | 8 | 1 | valori a 8 bit | stati interni di `adamw_8bit` |
+| **NF4** | 4 | 0,5 | 16 livelli + una scala per blocco di 64 pesi | pesi del modello base |
+
+> Da 16 a 4 bit: un quarto della memoria. L'intervallo stretto di fp16 è il motivo del rischio di underflow.
 
 ---
 
@@ -524,6 +518,29 @@ Aloha! Gli ingredienti della Pizza del Programmatore sono: ...<turn|>
 
 ---
 
+### Dataset e chat template
+
+## Un esempio prompt-completion
+
+<pre class="pc"><span class="pp">{
+  "prompt": [
+    {"role": "system",
+     "content": "Sei un assistente che risponde in modo chiaro, cortese e conciso."},
+    {"role": "user",
+     "content": "Quale tra la Pizza del Programmatore e la Pizza Programmatora
+                 ha la passata di pomodoro?"}
+  ],</span>
+<span class="cc">  "completion": [
+    {"role": "assistant",
+     "content": "Aloha! La passata di pomodoro c'è solo sulla Pizza del Programmatore.
+                 La Programmatora è una quattro formaggi bianca."}
+  ]</span>
+<span class="pp">}</span></pre>
+
+<div class="legend2"><span class="lp">prompt: sistema e domanda, esclusi dalla loss</span><span class="lc">completion: la risposta, l'unica parte su cui si calcola la loss</span></div>
+
+---
+
 ### Baseline
 
 ## Cosa sa il modello prima
@@ -533,16 +550,6 @@ Sette domande assenti dal dataset:
 - **2 sulla pizza**: misurano il cambiamento
 - **4 di cultura generale**: controllano la catastrophic forgetting
 - **1 di controllo**: la capitale d'Italia
-
----
-
-### Baseline
-
-## Niente penalità di ripetizione
-
-- `no_repeat_ngram_size` e `repetition_penalty` guardano **tutta la sequenza**, domanda compresa
-- Ipotesi: un nome lungo nella domanda non si può ricopiare e viene storpiato
-- **Ipotesi da verificare**: gli esercizi del notebook la mettono alla prova
 
 ---
 
@@ -723,6 +730,6 @@ Sette domande assenti dal dataset:
 <p class="sub">Domande?</p>
 
 <div style="display:flex;gap:120px;justify-content:center;margin-top:20px">
-<div class="qrbox"><img src="./img/qr-notebook.svg" style="width:220px;">Il notebook</div>
+<div class="qrbox"><img src="./img/qr-repo.svg" style="width:220px;">Il materiale del workshop</div>
 <div class="qrbox"><img src="./img/qr-sito.svg" style="width:220px;">giuseppemastrandrea.github.io</div>
 </div>
