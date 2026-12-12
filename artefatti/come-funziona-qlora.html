@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Come funziona QLoRA</title>
+<meta name="claude:search" content="Spiegazione interattiva in italiano di QLoRA, in otto passi da scorrere. Segue un blocco di pesi di una matrice: scala del blocco, confronto fra livelli int4 e NF4 sulla curva a campana, arrotondamento animato a indici da 4 bit, risparmio di memoria, doppia quantizzazione, dequantizzazione al volo nel forward e backward in cui imparano solo gli adapter. Ogni passo è collegato alla configurazione del notebook.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8f1f8);--mut:light-dark(#4a5a70,#a3b6c9);--line:light-dark(#d5dee8,#22364d);--band:light-dark(#4fb3e8,#123a57);--attnB:#4fb3e8;--frz:light-dark(#e6ebf1,#22344a);--acc:#ff7a1a;--panel:light-dark(#f4f8fb,#102236)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,sans-serif;font-weight:600;line-height:1.05;margin:0}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header.band{background:var(--band);color:light-dark(#10223a,#e8f1f8)}
+header h1{font-size:clamp(32px,4.5vw,48px)}
+header p{margin:10px 0 0;max-width:66ch;font-size:17px}
+</style>
+<header class="band"><div class="wrap">
+<h1>Come funziona QLoRA</h1>
+<p>Un peso che non devi cambiare non ha bisogno di stare in alta definizione. Seguiamo un blocco di pesi del modello base: come diventa 4 bit, quanto si risparmia, e cosa succede quando il modello calcola e impara.</p>
+</div></header>
+
+<style>
+main.band{padding-top:24px}
+.grid{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+nav.steps{display:flex;flex-direction:column;gap:4px}
+@media(max-width:900px){nav.steps{flex-direction:row;overflow-x:auto;padding-bottom:6px}nav.steps button{flex:none}}
+nav.steps button{display:flex;gap:10px;align-items:center;text-align:left;min-height:44px;padding:8px 12px;border:0;border-radius:10px;background:none;font-size:15px}
+nav.steps button span{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:600;background:var(--frz);flex:none}
+nav.steps button[aria-current]{background:var(--panel);font-weight:600}
+nav.steps button[aria-current] span{background:var(--ink);color:var(--bg)}
+nav.steps button.done span{background:var(--attnB);color:#10223a}
+.stage h2{font-size:clamp(26px,3vw,34px)}
+.stage .num{color:var(--mut);font-size:14px;margin:0 0 6px}
+.stage .txt{font-size:17px;margin:10px 0 16px;max-width:70ch}
+.atS{min-height:300px;padding:20px;border-radius:16px;background:var(--panel);display:flex;flex-wrap:wrap;gap:14px 20px;align-items:center;justify-content:center}
+.nb{margin:14px 0 0;padding:10px 14px;border-radius:10px;border:1px solid var(--line);font-size:14px;color:var(--mut)}
+.nb code{font-family:ui-monospace,Menlo,monospace;color:var(--ink);font-size:14px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.draw{min-height:44px;border-radius:10px;border:0;background:var(--acc);color:#10223a;font-weight:600;padding:6px 18px}
+.ghost{min-height:44px;border-radius:10px;border:2px solid var(--ink);background:none;font-weight:600;padding:6px 14px}
+.ghost:disabled{opacity:.35;cursor:default}
+.note{font-size:13px;color:var(--mut)}
+.in{animation:fu .45s both}
+@keyframes fu{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.wq{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.wq .c{min-width:58px;height:42px;border-radius:6px;display:grid;place-items:center;font-variant-numeric:tabular-nums;border:2px solid transparent;font-size:15px}
+.dots{color:var(--mut);align-self:center;font-size:14px}
+.qt{border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.qt th,.qt td{padding:6px 12px;text-align:right;border-bottom:1px solid var(--line)}
+.qt th{color:var(--mut);font-weight:500}
+.qt td.b{font-family:ui-monospace,Menlo,monospace;font-weight:600}
+.ruler{width:100%;max-width:680px;height:auto;overflow:visible}
+.ruler .dot{transition:transform 1.1s cubic-bezier(.5,0,.2,1)}
+.mbar{display:grid;grid-template-columns:12em minmax(0,1fr) 6.5em;gap:10px;align-items:center;font-size:15px;width:100%;max-width:680px}
+.mbar div{height:24px;border-radius:5px;background:var(--mut)}
+.mbar.q div{background:var(--acc)}
+.mbar span:last-child{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+@media(max-width:560px){.mbar{grid-template-columns:minmax(0,1fr) 5.5em}.mbar div{grid-column:1/-1;grid-row:2}}
+.pipe{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px}
+.box{padding:12px 16px;border-radius:10px;border:2px solid var(--line);background:var(--bg);text-align:center;font-size:14px;line-height:1.4}
+.box b{display:block;font-family:Outfit,sans-serif;font-size:17px}
+.box.fz{background:repeating-linear-gradient(45deg,var(--frz) 0 6px,var(--bg) 6px 10px)}
+.box.tmp{border-style:dashed}
+.box.ad{border-color:var(--acc);background:light-dark(#fff1e6,#3a2412)}
+.ar{color:var(--mut);font-size:14px;text-align:center}
+.ar b{display:block;font-size:22px;color:var(--ink)}
+</style>
+<main class="band"><div class="wrap grid">
+<nav class="steps" id="nav" aria-label="Passi"></nav>
+<section class="stage">
+<p class="num" id="qN"></p>
+<h2 id="qH"></h2>
+<p class="txt" id="qP" aria-live="polite"></p>
+<div class="scroll"><div class="atS" id="qS"></div></div>
+<p class="nb" id="qB"></p>
+<div class="btns"><button class="ghost" id="qPrev">Indietro</button><button class="draw" id="qNext">Avanti</button></div>
+<p class="note">Seguiamo un solo blocco da 64 pesi, preso da una matrice del modello base. Per leggibilità ne mostriamo 8: gli altri 56 seguono lo stesso procedimento. I pesi sono di esempio; i 16 livelli NF4 sono quelli usati da bitsandbytes. Frecce sinistra e destra per scorrere i passi.</p>
+</section>
+</div></main>
+
+<style>
+footer.band{background:var(--panel);border-top:1px solid var(--line)}
+footer h2{font-size:clamp(24px,3vw,30px);margin-bottom:14px}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+.col{background:var(--bg);border-radius:12px;padding:16px;border:1px solid var(--line)}
+.col h3{font-size:18px;margin-bottom:8px}
+.col p{margin:0;font-size:15px}
+.col.a{border:2px solid var(--acc)}
+</style>
+<footer class="band"><div class="wrap">
+<h2>Chi sta a 4 bit, e chi no</h2>
+<div class="cols">
+<div class="col"><h3>A 4 bit (NF4)</h3><p>Solo i pesi dei layer lineari del modello base: q, k, v, o, gate, up, down. Congelati, non cambiano mai.</p></div>
+<div class="col"><h3>A 16 bit</h3><p>Embedding e normalizzazioni del modello base, e tutti i calcoli: ogni moltiplicazione avviene dopo la dequantizzazione. Sulla T4, in fp16.</p></div>
+<div class="col a"><h3>Gli adapter A e B</h3><p>In precisione normale (fp16 nel notebook). Sono gli unici a ricevere aggiornamenti e a occupare stati dell'ottimizzatore.</p></div>
+</div>
+</div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const f2=x=>(Math.abs(x)<0.005?0:x).toLocaleString('it-IT',{minimumFractionDigits:2,maximumFractionDigits:2});
+const f3=x=>(Math.abs(x)<0.0005?0:x).toLocaleString('it-IT',{minimumFractionDigits:3,maximumFractionDigits:3});
+const tt=(c,v,cap=45)=>`background:color-mix(in srgb,${c} ${Math.round(Math.min(1,Math.abs(v))*cap+10)}%,transparent)`;
+const dl=ms=>`animation-delay:${ms}ms`;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const CQ='var(--attnB)',CX='var(--mut)';
+const NF=[-1,-0.6961928,-0.5250731,-0.3949175,-0.2844414,-0.1848449,-0.09105,0,0.0795803,0.1609302,0.2461123,0.3379152,0.4407098,0.562617,0.7229568,1];
+const UQ=Array.from({length:16},(_,k)=>-1+k*2/15);
+const W8=[0.12,-0.40,0.03,0.31,-0.07,0.22,-0.15,0.01];
+const AM=Math.max(...W8.map(Math.abs));
+const NRM=W8.map(w=>w/AM);
+const IDX=NRM.map(v=>NF.reduce((b,l,k)=>Math.abs(l-v)<Math.abs(NF[b]-v)?k:b,0));
+const DQ=IDX.map(k=>NF[k]*AM);
+const bin=k=>k.toString(2).padStart(4,'0');
+const wcells=(vals,mark)=>`<div class="wq">${vals.map((v,k)=>`<span class="c in" style="${tt(CQ,mark==='n'?v:v/0.4)};${dl(k*60)}${mark==='mx'&&Math.abs(W8[k])===AM?';border-color:var(--acc)':''}">${f2(v)}</span>`).join('')}<span class="dots">… altri 56</span></div>`;
+const RX=v=>40+(v+1)*290;
+const bell=()=>{let d='';for(let k=0;k<=60;k++){const v=-1+k/30,y=118-Math.exp(-((v/0.42)**2)/2)*70;d+=(k?'L':'M')+RX(v).toFixed(1)+' '+y.toFixed(1)}return `<path d="${d}" style="fill:none;stroke:var(--attnB);stroke-width:2;opacity:.6"/>`};
+const ruler=(lv,y,lbl,c,nums)=>`<line x1="${RX(-1)}" y1="${y}" x2="${RX(1)}" y2="${y}" style="stroke:var(--ink);stroke-width:1.5"/>${lv.map((l,k)=>`<line x1="${RX(l)}" y1="${y-7}" x2="${RX(l)}" y2="${y+7}" style="stroke:${c};stroke-width:2.5"/>${nums?`<text x="${RX(l)}" y="${y+24}" text-anchor="middle" style="fill:var(--mut);font-size:13px">${k}</text>`:''}`).join('')}<text x="${RX(-1)-10}" y="${y+5}" text-anchor="end" style="fill:var(--ink);font-size:13px;font-weight:600">${lbl}</text>`;
+const QS=[
+{s:'Pesi a 16 bit',t:'Si parte dai pesi a 16 bit',p:'Prendiamo una matrice del modello base, per esempio q_proj. I suoi pesi vengono divisi in <b>blocchi da 64</b>, e ogni blocco si comprime per conto suo. Qui ne vediamo 8: a 16 bit ognuno occupa 2 byte.',n:'Nel notebook la compressione avviene al caricamento: <code>load_in_4bit=True</code>.',v:()=>`<div style="display:grid;gap:14px;justify-items:center">${wcells(W8)}<p class="note" style="margin:0;font-size:15px">64 pesi × 2 byte = <b>128 byte</b> per blocco</p></div>`},
+{s:'La scala',t:'La scala del blocco',p:'Si cerca il peso più grande in valore assoluto: qui <b>0,40</b>. È la <b>scala</b> del blocco. Dividendo tutti i pesi per la scala, finiscono fra −1 e 1.',n:'La scala si salva accanto al blocco: servirà per tornare indietro.',v:()=>`<div style="display:grid;gap:14px;justify-items:center">${wcells(W8,'mx')}<span class="ar"><b>÷ 0,40</b>scala del blocco (il massimo in valore assoluto)</span>${wcells(NRM,'n')}</div>`},
+{s:'16 livelli: int4 o NF4',t:'I 16 livelli: uniformi o NF4?',p:'Con 4 bit abbiamo solo <b>16 valori possibili</b>. Se sono equidistanti (int4), molti finiscono agli estremi, dove i pesi sono rari. <b>NF4</b> li mette dove stanno i pesi: fitti vicino allo zero, radi ai bordi, seguendo la campana.',n:'Nel notebook: <code>bnb_4bit_quant_type="nf4"</code>.',v:()=>`<svg class="ruler" viewBox="0 0 660 230" role="img" aria-label="Confronto fra 16 livelli equidistanti e 16 livelli NF4 sotto una curva a campana">${bell()}<text x="${RX(0)}" y="40" text-anchor="middle" style="fill:var(--mut);font-size:13px">dove stanno i pesi</text>${ruler(UQ,150,'int4',CX)}${ruler(NF,200,'NF4','var(--acc)')}</svg>`},
+{s:'Arrotondamento',t:'Arrotondamento al livello più vicino',p:'Ogni peso normalizzato scivola sul livello NF4 più vicino. Da quel momento non si salva più il numero, ma <b>solo l’indice del livello</b>: un numero da 0 a 15, cioè 4 bit.',n:'L’arrotondamento è l’unico punto in cui si perde informazione.',v:()=>`<div style="display:grid;gap:10px;justify-items:center;width:100%"><svg class="ruler" viewBox="0 0 660 150" role="img" aria-label="I pesi si spostano sul livello NF4 più vicino">${ruler(NF,110,'NF4','var(--acc)',true)}${NRM.map((v,k)=>`<circle cx="${RX(v)}" cy="${40+(k%4)*12}" r="6" style="fill:none;stroke:var(--mut);stroke-dasharray:2 2"/><g class="dot" data-dx="${(RX(NF[IDX[k]])-RX(v)).toFixed(1)}"><circle cx="${RX(v)}" cy="${40+(k%4)*12}" r="6" style="fill:var(--attnB);stroke:var(--ink);stroke-width:1"/><line x1="${RX(v)}" y1="${46+(k%4)*12}" x2="${RX(v)}" y2="101" style="stroke:var(--attnB);stroke-dasharray:3 3"/></g>`).join('')}</svg><table class="qt"><tr><th>peso</th><th>÷ 0,40</th><th>livello NF4</th><th>indice</th><th>salvato</th></tr>${W8.map((w,k)=>`<tr><td>${f2(w)}</td><td>${f2(NRM[k])}</td><td>${f3(NF[IDX[k]])}</td><td>${IDX[k]}</td><td class="b">${bin(IDX[k])}</td></tr>`).join('')}</table></div>`,after:()=>setTimeout(()=>document.querySelectorAll('#qS .dot').forEach(g=>g.style.transform=`translateX(${g.dataset.dx}px)`),reduce?0:500)},
+{s:'Quanto si risparmia',t:'Quanto si risparmia',p:'Per ogni blocco si salvano 64 indici da 4 bit più una scala. La memoria scende a circa <b>un quarto</b>. Il conto vale solo per i layer lineari: embedding e normalizzazioni restano a 16 bit.',n:'Su Gemma 4 E2B gli embedding sono grandi e non quantizzati: per questo il modello intero non scende a un quarto. La VRAM reale si legge nella §3.',v:()=>{const rows=[['16 bit (fp16)',128,'128 byte'],['NF4 + scala a 32 bit',36,'36 byte'],['NF4 + doppia quantizzazione',33,'≈ 33 byte']];return `<div style="display:grid;gap:12px;width:100%;justify-items:center"><p class="note" style="margin:0;font-size:15px">Memoria per blocco di 64 pesi</p>${rows.map(([t,b,l],k)=>`<div class="mbar${k?' q':''} in" style="${dl(k*300)}"><span>${t}</span><div style="width:${b/128*100}%"></div><span>${l}</span></div>`).join('')}<p class="note" style="margin:0;font-size:15px">Esempio: 8,6 miliardi di pesi lineari passano da <b>17,2 GB</b> a circa <b>4,4 GB</b>.</p></div>`}},
+{s:'Doppia quantizzazione',t:'Doppia quantizzazione',p:'Ricordi la scala del passo 2, lo <b>0,40</b>? Ogni blocco ne salva una, a 32 bit: una ogni 64 pesi fa mezzo bit in più per peso. QLoRA comprime <b>anche queste scale</b>: le raggruppa a 256 alla volta e le porta a 8 bit, con una sola scala a 32 bit per gruppo.',n:'Nel notebook: <code>bnb_4bit_use_double_quant=True</code>.',v:()=>`<div class="pipe"><div class="box in"><b>256 scale</b>a 32 bit<br>= 1024 byte</div><span class="ar in" style="${dl(300)}"><b>→</b>quantizzate<br>a 8 bit</span><div class="box ad in" style="${dl(600)}"><b>256 scale</b>a 8 bit + 1 scala a 32 bit<br>= 260 byte</div></div><p class="note in" style="${dl(900)};margin:14px 0 0;text-align:center;width:100%;font-size:15px">Costo delle scale per peso: da 0,5 bit a circa <b>0,13 bit</b>. Sembra poco, ma su miliardi di pesi sono GB.</p>`},
+{s:'Forward',t:'Forward: si decomprime solo per il calcolo',p:'I calcoli <b>non avvengono a 4 bit</b>. Quando serve, ogni indice torna un numero: livello NF4 × scala del blocco (lo 0,40 del passo 2), in 16 bit. Per il primo peso: 0,338 × 0,40 = 0,135. Si fa la moltiplicazione, si aggiunge il ramo LoRA e la copia a 16 bit <b>si butta via</b>. Il risultato è vicino all’originale, non identico.',n:'Nel notebook: <code>bnb_4bit_compute_dtype=torch.float16</code>. La T4 non ha supporto hardware per bf16, quindi si calcola in fp16.',v:()=>`<div style="display:grid;gap:16px;justify-items:center;width:100%"><div class="pipe"><div class="box fz in"><b>W in NF4</b>indici a 4 bit + scale</div><span class="ar in" style="${dl(300)}"><b>→</b>dequantizza</span><div class="box tmp in" style="${dl(600)}"><b>W̃ in fp16</b>copia temporanea</div><span class="ar in" style="${dl(900)}"><b>+</b></span><div class="box ad in" style="${dl(1100)}"><b>B·A</b>adapter in fp16</div><span class="ar in" style="${dl(1300)}"><b>→</b></span><div class="box in" style="${dl(1500)}"><b>uscita</b>W̃·x + B·A·x</div></div><table class="qt in" style="${dl(1700)}"><tr><th>originale</th><th>ricostruito</th><th>errore</th></tr>${W8.map((w,k)=>`<tr><td>${f2(w)}</td><td>${f3(DQ[k])}</td><td>${f3(DQ[k]-w)}</td></tr>`).join('')}</table></div>`},
+{s:'Backward',t:'Backward: chi impara e chi no',p:'Il gradiente <b>attraversa</b> W̃, perché deve arrivare agli adapter dei layer precedenti, ma <b>W non viene aggiornata</b>: resta a 4 bit, identica. L’ottimizzatore aggiorna solo A e B.',n:'Nel notebook gli adapter vengono portati in fp16 nella §6, lo stesso tipo del percorso di calcolo.',v:()=>`<div style="display:grid;gap:12px;width:100%;max-width:620px"><div class="box fz in"><b>W (NF4)</b>congelata: nessun gradiente da conservare, nessuno stato dell’ottimizzatore, mai modificata</div><div class="box tmp in" style="${dl(400)}"><b>W̃ (fp16, temporanea)</b>il gradiente la attraversa verso i layer precedenti, poi sparisce</div><div class="box ad in" style="${dl(800)}"><b>A e B (fp16)</b>ricevono il gradiente e vengono aggiornati: sono gli unici a imparare</div><p class="note in" style="${dl(1200)};margin:0;font-size:15px">Per questo la quantizzazione si può fare: un peso che non devi cambiare non ha bisogno di stare in alta definizione.</p></div>`}
+];
+let qi=0;
+function render(){
+const st=QS[qi];
+$('nav').innerHTML=QS.map((x,k)=>`<button data-k="${k}" class="${k<qi?'done':''}"${k===qi?' aria-current="step"':''}><span>${k+1}</span>${x.s}</button>`).join('');
+$('qN').textContent=`Passo ${qi+1} di ${QS.length}`;
+$('qH').textContent=st.t;$('qP').innerHTML=st.p;$('qS').innerHTML=st.v();$('qB').innerHTML=st.n;
+$('qPrev').disabled=qi===0;$('qNext').textContent=qi===QS.length-1?'Ricomincia':'Avanti';
+if(st.after)st.after();
+}
+const go=k=>{qi=k;render()};
+$('nav').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(b)go(+b.dataset.k)});
+$('qPrev').addEventListener('click',()=>{if(qi>0)go(qi-1)});
+$('qNext').addEventListener('click',()=>go(qi===QS.length-1?0:qi+1));
+document.addEventListener('keydown',e=>{if(e.key==='ArrowRight'&&qi<QS.length-1)go(qi+1);if(e.key==='ArrowLeft'&&qi>0)go(qi-1)});
+render();
+}
+</script>
+</body>
+</html>

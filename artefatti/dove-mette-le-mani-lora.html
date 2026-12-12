@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dove mette le mani LoRA</title>
+<meta name="claude:search" content="Esploratore interattivo in italiano che mostra dove LoRA e QLoRA agiscono dentro un LLM. Si scende per tre livelli di zoom: il modello come pila di blocchi, un blocco Transformer con le sette proiezioni lineari, e la singola matrice W con gli adapter A e B. Interruttori per i moduli target, uno slider per il rank e un confronto LoRA/QLoRA aggiornano dal vivo parametri addestrabili e memoria stimata. Anche la LM head è un livello cliccabile: logit, softmax con temperatura e scelta greedy o sampling, con un popup che anima il prodotto riga per vettore. Nel blocco una linea spessa mostra la connessione residua e i due punti in cui le correzioni si sommano; un popup in otto passi mostra il calcolo dell'attention, da Q, K e V fino alla somma con il residuo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8f1f8);--mut:light-dark(#4a5a70,#a3b6c9);--line:light-dark(#d5dee8,#22364d);--band:light-dark(#4fb3e8,#123a57);--attn:light-dark(#d6edfa,#17405e);--attnB:light-dark(#4fb3e8,#4fb3e8);--ffn:light-dark(#10223a,#cfe0ee);--ffnInk:light-dark(#ffffff,#0b1726);--frz:light-dark(#e6ebf1,#22344a);--acc:#ff7a1a;--panel:light-dark(#f4f8fb,#102236)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,sans-serif;font-weight:600;line-height:1.05;margin:0}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header.band{background:var(--band);color:light-dark(#10223a,#e8f1f8)}
+header h1{font-size:clamp(32px,4.5vw,48px)}
+header p{margin:10px 0 0;max-width:62ch;font-size:17px}
+</style>
+<header class="band"><div class="wrap">
+<h1>Dove mette le mani LoRA</h1>
+<p>Scendi dal modello intero fino alla singola matrice di pesi. Accendi gli adapter, cambia il rank, passa a QLoRA: i numeri si aggiornano a ogni scelta.</p>
+</div></header>
+
+<style>
+main.band{padding-top:24px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,340px);gap:28px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+nav.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:16px}
+nav.crumbs button{background:none;border:0;padding:10px 8px;min-height:44px;border-radius:8px;font-weight:600;color:var(--mut)}
+nav.crumbs button[aria-current]{color:var(--ink)}
+nav.crumbs button:hover{background:var(--panel)}
+nav.crumbs span{color:var(--mut)}
+.lvl[hidden]{display:none}
+.lede{color:var(--mut);margin:0 0 18px;max-width:64ch}
+.stage h2{font-size:clamp(24px,3vw,32px);margin-bottom:6px}
+</style>
+<main class="band"><div class="wrap grid">
+<section class="stage" aria-live="polite">
+<nav class="crumbs" id="crumbs" aria-label="Livello di zoom"></nav>
+
+<style>
+.flow{display:flex;flex-direction:column;align-items:center;gap:6px}
+.io{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.tok{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);font-weight:500}
+.arr{color:var(--mut);font-size:14px;line-height:1}
+.slab{width:min(100%,460px);padding:12px 16px;border-radius:12px;background:var(--frz);text-align:center;font-weight:500}
+.slab small{display:block;color:var(--mut);font-weight:400;font-size:13px}
+.blk{width:min(100%,460px);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;min-height:52px;border-radius:12px;border:1px solid var(--line);background:var(--bg);transition:transform .15s,border-color .15s}
+.blk:hover{border-color:var(--attnB);transform:translateX(4px)}
+.blk b{font-family:Outfit,sans-serif;font-weight:600}
+.cells{display:flex;gap:4px}
+.cells i{width:14px;height:20px;border-radius:3px;position:relative}
+.cells i.a{background:var(--attn);border:1px solid var(--attnB)}
+.cells i.f{background:var(--ffn)}
+.cells i.on::after{content:"";position:absolute;left:2px;right:2px;top:-6px;height:4px;border-radius:2px;background:var(--acc)}
+.gap{color:var(--mut);font-size:14px;padding:4px}
+.slab.lm{border:2px solid var(--ink);min-height:56px;cursor:pointer;transition:transform .15s}
+.slab.lm:hover{transform:translateY(-2px)}
+.lmh{width:100%;border-radius:16px;border:2px solid var(--line);padding:18px;background:var(--panel)}
+.sn.link{background:none;border:0;padding:0;text-align:left;min-height:44px;color:light-dark(#0b6fa6,#7cc8f0);text-decoration:underline;text-underline-offset:4px}
+.ghost{min-height:44px;border-radius:10px;border:2px solid var(--ink);background:none;font-weight:600;padding:6px 12px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.stp{background:var(--bg);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.sn{margin:0;font-family:Outfit,sans-serif;font-weight:600;font-size:17px}
+.sd{margin:0;font-size:14px;color:var(--mut);line-height:1.45}
+.bars{display:grid;gap:6px;margin-top:4px}
+.pr{display:grid;grid-template-columns:7.5em minmax(0,1fr) 2.6em;gap:8px;align-items:center;font-size:14px}
+.pr span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.pr div{height:12px;border-radius:6px;background:var(--attnB);transition:width .3s}
+.lg .pr div{background:var(--mut)}
+.pr.top{font-weight:600}
+.pr.top div{background:var(--acc)}
+.draw{min-height:44px;border-radius:10px;border:0;background:var(--acc);color:#10223a;font-weight:600}
+.pick{margin:0;font-size:15px}
+.hist{display:flex;flex-wrap:wrap;gap:4px}
+.hist span{font-size:13px;padding:2px 8px;border-radius:999px;border:1px solid var(--line)}
+.note{font-size:13px;color:var(--mut)}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:18px;font-size:14px;color:var(--mut)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:14px;height:14px;border-radius:3px;display:inline-block}
+</style>
+<div class="lvl" id="l1">
+<h2>Il modello: una pila di blocchi identici</h2>
+<p class="lede">Il testo entra come token, attraversa 32 blocchi Transformer tutti uguali e in uscita diventa una probabilità sul token successivo. Clicca un blocco per aprirlo.</p>
+<div class="flow">
+<div class="io"><span class="tok">La</span><span class="tok">pizza</span><span class="tok">del</span></div>
+<div class="arr">↓</div>
+<div class="slab">Embedding<small>ogni token diventa un vettore di 4096 numeri</small></div>
+<div class="arr">↓</div>
+<div id="stack" class="flow" style="width:100%"></div>
+<div class="arr">↓</div>
+<button class="slab lm" id="toLm">LM head<small>clicca per aprire: dal vettore al prossimo token</small></button>
+<div class="arr">↓</div>
+<div class="tok" style="font-weight:600">prossimo token</div>
+</div>
+<div class="legend"><span><i style="background:var(--attn);border:1px solid var(--attnB)"></i>proiezioni dell'attention</span><span><i style="background:var(--ffn)"></i>proiezioni del feed-forward</span><span><i style="background:var(--acc)"></i>adapter LoRA attivo</span></div>
+</div>
+
+<style>
+.grp{width:min(100%,560px);border-radius:16px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.grp.a{background:var(--attn);border:2px solid var(--attnB)}
+.grp.f{background:var(--ffn);color:var(--ffnInk)}
+.grp header{align-self:stretch}
+.grp h3{font-size:20px}
+.grp header p{margin:4px 0 4px;font-size:14px;opacity:.85}
+.row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.pj{position:relative;min-width:128px;min-height:56px;padding:8px 12px;border-radius:10px;border:2px solid transparent;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:border-color .15s,transform .15s}
+.pj:hover{transform:translateY(-2px)}
+.pj b{font-family:ui-monospace,Menlo,monospace;font-size:15px}
+.pj small{font-size:13px;color:var(--mut)}
+.pj em{position:absolute;top:-11px;right:-8px;font-style:normal;font-size:12px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--acc);color:#10223a;display:none}
+.pj.on{border-color:var(--acc)}
+.pj.on em{display:block}
+.op{font-size:13px;padding:4px 12px;border-radius:999px;border:1px dashed currentColor;opacity:.85;text-align:center}
+.pill{padding:6px 14px;border-radius:999px;background:var(--frz);font-size:14px}
+.plus{font-size:14px;color:var(--mut)}
+.fcol{display:flex;flex-direction:column;align-items:center;gap:6px;width:150px}
+.fcol .op{line-height:1.25;padding:6px 12px}
+.fcol .op small{font-size:13px}
+.fnote{font-size:13px;opacity:.85;text-align:center}
+.res{position:relative;display:grid;grid-template-columns:120px minmax(0,1fr)}
+@media(max-width:560px){.res{grid-template-columns:60px minmax(0,1fr)}}
+.rsv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.rf{gap:10px}
+.rf .grp{margin-block:4px}
+.io2{align-self:flex-start;font-size:14px;font-weight:600;padding:6px 8px;margin-left:8px}
+#n1,#n2{margin-top:30px}
+</style>
+<div class="lvl" id="l2" hidden>
+<h2 id="l2t">Dentro il blocco</h2>
+<p class="lede">Un blocco è fatto di due parti, e dentro ciascuna ci sono soprattutto moltiplicazioni per matrici. Sono queste matrici, le proiezioni lineari, i punti dove LoRA può attaccare un adapter. Clicca una proiezione per vederla da vicino.</p>
+<p class="lede">La linea spessa a sinistra è la <b>connessione residua</b>: x scorre intatto lungo il blocco. In ogni ramo entra una versione normalizzata di x; quello che esce è una correzione, che nei due ⊕ si somma a x.</p>
+<div class="res" id="res">
+<svg class="rsv" id="rsv" aria-hidden="true"></svg>
+<div class="rcol"></div>
+<div class="flow rf">
+<span class="io2" id="l2in">x arriva dal blocco precedente</span>
+<span class="pill" id="n1">RMSNorm</span>
+<div class="arr">↓</div>
+<div class="grp a" id="ga">
+<header><h3>Attention: sposta informazione</h3><p>Ogni token guarda gli altri token della frase e decide da chi prendere informazione.</p></header>
+<div class="row"><button class="pj" data-m="q_proj"><b>q_proj</b><small>4096 → 4096</small><em>+ B·A</em></button><button class="pj" data-m="k_proj"><b>k_proj</b><small>4096 → 4096</small><em>+ B·A</em></button><button class="pj" data-m="v_proj"><b>v_proj</b><small>4096 → 4096</small><em>+ B·A</em></button></div>
+<button class="op opb" id="openAt" aria-haspopup="dialog">softmax(Q·Kᵀ)·V: confronto tra token, nessun peso da addestrare. <b>Guarda dentro ↗</b></button>
+<button class="pj" data-m="o_proj"><b>o_proj</b><small>4096 → 4096</small><em>+ B·A</em></button>
+</div>
+<span class="pill" id="n2">RMSNorm</span>
+<div class="arr">↓</div>
+<div class="grp f" id="gf">
+<header><h3>Feed-forward: immagazzina conoscenza</h3><p>Lavora su ogni token da solo. Qui vivono molti dei «fatti» appresi dal modello.</p></header>
+<div class="row" style="align-items:flex-start;gap:16px">
+<div class="fcol"><button class="pj" data-m="gate_proj"><b>gate_proj</b><small>4096 → 16384</small><em>+ B·A</em></button><span class="arr" style="color:inherit;opacity:.7">↓</span><span class="op">SiLU<br><small>(in Gemma: GELU)</small></span><span class="fnote">il cancello: decide se e quanto aprire</span></div>
+<div class="fcol"><button class="pj" data-m="up_proj"><b>up_proj</b><small>4096 → 16384</small><em>+ B·A</em></button><span class="arr" style="color:inherit;opacity:.7">↓</span><span class="op" style="border-style:dotted">nessuna attivazione</span><span class="fnote">il contenuto: cosa passa</span></div>
+</div>
+<div class="op">× elemento per elemento: SiLU(gate) × up, 16384 numeri per token</div>
+<button class="pj" data-m="down_proj"><b>down_proj</b><small>16384 → 4096</small><em>+ B·A</em></button>
+</div>
+<span class="io2" id="l2out">x aggiornato va al blocco successivo</span>
+</div>
+</div>
+<p class="note" style="margin-top:16px">Normalizzazioni e calcolo dell'attention non hanno matrici di pesi da adattare: LoRA si attacca solo ai layer lineari. Per lo stile spesso bastano le 4 proiezioni dell'attention; per conoscenza nuova servono anche le 3 del feed-forward.</p>
+</div>
+
+<style>
+.l3head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;margin-bottom:6px}
+.chip{font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px}
+.chip.a{background:var(--attn);border:1px solid var(--attnB)}
+.chip.f{background:var(--ffn);color:var(--ffnInk)}
+.eq{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:14px 18px;padding:28px 12px;border-radius:16px;background:var(--panel);margin:10px 0 6px}
+.fig{display:flex;flex-direction:column;align-items:center;gap:8px}
+.fig figcaption{font-size:13px;color:var(--mut);text-align:center;line-height:1.35}
+.fig figcaption b{color:var(--ink);font-family:ui-monospace,Menlo,monospace}
+.mx{border-radius:4px;transition:width .35s ease,height .35s ease,background .2s}
+#fW{background:var(--frz);border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--mut);text-align:center}
+#fW.q{background:repeating-linear-gradient(45deg,var(--frz) 0 6px,light-dark(#cbd5e0,#33475f) 6px 8px)}
+.ad{background:var(--acc)}
+.off .ad{background:none;border:2px dashed var(--line)}
+.sym{font-family:Outfit,sans-serif;font-size:30px;color:var(--mut)}
+.scale{font-family:ui-monospace,Menlo,monospace;font-size:15px;color:var(--mut)}
+.warn{display:none;margin:8px 0 0;padding:10px 14px;border-radius:10px;border:2px dashed var(--acc);font-size:15px}
+.off .warn{display:block}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
+@media(max-width:560px){.stats{grid-template-columns:minmax(0,1fr)}}
+.st{padding:14px;border-radius:12px;border:1px solid var(--line)}
+.st strong{display:block;font-family:Outfit,sans-serif;font-size:clamp(24px,3vw,30px);line-height:1.1}
+.st span{font-size:14px;color:var(--mut)}
+.st.hl strong{color:light-dark(#c4510a,#ff9a4d)}
+.formula{font-family:ui-monospace,Menlo,monospace;font-size:15px;padding:10px 14px;border-radius:10px;background:var(--panel);overflow-x:auto;white-space:nowrap}
+.mods{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.mods button{min-height:44px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-family:ui-monospace,Menlo,monospace;font-size:14px}
+.mods button.on{box-shadow:inset 0 -4px 0 var(--acc)}
+.mods button[aria-current]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+ul.pts{margin:12px 0 0;padding-left:20px;max-width:68ch}
+ul.pts li{margin-bottom:6px}
+</style>
+<div class="lvl" id="l3" hidden>
+<div class="l3head"><h2 id="l3t">q_proj</h2><span class="chip a" id="l3c">Attention</span></div>
+<p class="lede" id="l3d">Una matrice da 4096 × 4096 pesi. In LoRA resta congelata; accanto le si affiancano due matrici sottili, A e B, che sono le uniche ad addestrarsi.</p>
+<div id="l3box">
+<div class="eq">
+<figure class="fig" style="margin:0"><div class="mx" id="fW">W</div><figcaption><b>W</b> <span id="cW"></span><br><span id="pW"></span></figcaption></figure>
+<span class="sym">+</span>
+<span class="scale">α/r</span>
+<figure class="fig" style="margin:0"><div class="mx ad" id="fB"></div><figcaption><b>B</b> <span id="cB"></span></figcaption></figure>
+<span class="sym">·</span>
+<figure class="fig" style="margin:0"><div class="mx ad" id="fA"></div><figcaption><b>A</b> <span id="cA"></span></figcaption></figure>
+</div>
+<p class="note">Lo spessore di A e B è esagerato per leggibilità: in scala sarebbero quasi invisibili.</p>
+<p class="warn" id="l3w">Con la configurazione attuale questo modulo non ha adapter: resta solo W congelata. Attiva gli adapter dal pannello.</p>
+<div class="stats">
+<div class="st"><strong id="sW"></strong><span>pesi in W, congelati</span></div>
+<div class="st hl"><strong id="sAB"></strong><span>pesi in A + B, addestrabili</span></div>
+<div class="st"><strong id="sR"></strong><span>A + B rispetto a W</span></div>
+</div>
+<div class="formula">h = W·x + (α/r)·B·(A·x)</div>
+<ul class="pts">
+<li><b>B parte da zero</b>: al primo passo B·A vale zero e il modello è identico all'originale. Poi B si muove, e A con lui.</li>
+<li><b>Il rank r</b> è la larghezza del «collo» tra A e B: più è alto, più l'aggiornamento può essere ricco, e più parametri addestri.</li>
+<li id="qline"></li>
+<li><b>Dopo l'addestramento</b> B·A si può sommare dentro W (merge): in inferenza nessuna latenza in più. Oppure si tiene separato, come file di pochi MB.</li>
+</ul>
+</div>
+<div class="mods" id="mods" aria-label="Altre proiezioni del blocco"></div>
+</div>
+<div class="lvl" id="l4" hidden>
+<h2>LM head: dal vettore al prossimo token</h2>
+<p class="lede">Il vettore che esce dall'ultimo blocco diventa una scelta sul prossimo token, in tre passi. Clicca «Logit» per vedere la moltiplicazione da vicino.</p>
+<div class="lmh">
+<div class="steps">
+<div class="stp">
+<button class="sn link" id="openMx" aria-haspopup="dialog">1 · Logit <span aria-hidden="true">↗</span></button>
+<p class="sd">RMSNorm, poi il vettore da 4096 numeri dell'ultimo token viene moltiplicato per una matrice 32.000 × 4096: un punteggio grezzo per ogni token del vocabolario.</p>
+<div class="bars lg" id="lg"></div>
+<button class="ghost" id="openMx2" aria-haspopup="dialog">Guarda la moltiplicazione</button>
+</div>
+<div class="stp">
+<p class="sn">2 · Softmax</p>
+<p class="sd">I punteggi diventano probabilità che sommano a 1. Prima vengono divisi per la temperatura: bassa accentua il primo, alta appiattisce.</p>
+<div class="rv"><label for="temp">Temperatura T</label><output id="tout">1,0</output></div>
+<input type="range" id="temp" min="1" max="20" step="1" value="10">
+<div class="bars" id="pb"></div>
+</div>
+<div class="stp">
+<p class="sn">3 · Scelta</p>
+<p class="sd">Greedy prende sempre il più probabile. Sampling estrae a caso secondo le probabilità.</p>
+<div class="seg" id="dec">
+<button data-v="greedy" aria-pressed="true">Greedy</button>
+<button data-v="sample" aria-pressed="false">Sampling</button>
+</div>
+<button class="draw" id="draw" hidden>Estrai un token</button>
+<p class="pick" id="pick"></p>
+<div class="hist" id="hist"></div>
+</div>
+</div>
+<p class="note">Valori di esempio su 5 candidati invece di 32.000. Il token scelto si aggiunge alla frase e il modello rifà tutto il giro per il successivo. Nel notebook la decodifica è greedy.</p>
+</div>
+</div>
+</section>
+
+<style>
+aside.panel{background:var(--panel);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:20px}
+@media(min-width:901px){aside.panel{position:sticky;top:16px}}
+.ctl h3{font-size:16px;font-family:Inter,sans-serif;font-weight:600;margin-bottom:8px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;padding:4px;border-radius:12px;background:var(--bg);border:1px solid var(--line)}
+.seg button{min-height:44px;border:0;border-radius:9px;background:none;font-size:14px;font-weight:500;padding:4px 6px;line-height:1.2}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc)}
+.rv{display:flex;justify-content:space-between;align-items:baseline}
+.rv output{font-family:Outfit,sans-serif;font-size:24px;font-weight:600}
+.big{font-family:Outfit,sans-serif;font-size:clamp(30px,4vw,40px);font-weight:600;line-height:1}
+.sub{font-size:14px;color:var(--mut);margin-top:6px}
+.sub b{color:var(--ink)}
+.mem{display:grid;gap:10px;position:relative}
+.mb{display:grid;gap:3px;font-size:14px}
+.mb .tr{position:relative;height:14px;border-radius:7px;background:var(--bg);border:1px solid var(--line)}
+.mb .fl{position:absolute;inset:0 auto 0 0;border-radius:7px;background:var(--mut);transition:width .35s}
+.mb.cur .fl{background:var(--acc)}
+.mb.cur{font-weight:600}
+.mb .t4{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+.mb .lb{display:flex;justify-content:space-between;gap:8px}
+</style>
+<aside class="panel" aria-label="Controlli">
+<div class="ctl">
+<h3>Dove metti gli adapter</h3>
+<div class="seg" id="tgt">
+<button data-v="none" aria-pressed="false">Nessuno</button>
+<button data-v="attn" aria-pressed="false">Attention (4)</button>
+<button data-v="all" aria-pressed="true">Attn + FFN (7)</button>
+</div>
+</div>
+<div class="ctl">
+<div class="rv"><h3><label for="rank">Rank r</label></h3><output id="rout">16</output></div>
+<input type="range" id="rank" min="0" max="6" step="1" value="4" aria-describedby="rnote">
+<p class="sub" id="rnote">α = r, quindi fattore α/r = 1, come nel notebook.</p>
+</div>
+<div class="ctl">
+<h3>Modello base</h3>
+<div class="seg" id="prec">
+<button data-v="lora" aria-pressed="false">LoRA · fp16</button>
+<button data-v="qlora" aria-pressed="true">QLoRA · NF4</button>
+</div>
+</div>
+<div class="ctl">
+<h3>Parametri addestrabili</h3>
+<div class="big" id="pa"></div>
+<p class="sub" id="pct"></p>
+</div>
+<div class="ctl">
+<h3>Memoria stimata per addestrare</h3>
+<div class="mem" id="mem"></div>
+<p class="sub">La linea verticale è la VRAM di una T4 di Colab (15 GB). Stime senza attivazioni: full fine-tuning a circa 16 byte per parametro con Adam.</p>
+</div>
+<p class="note" style="margin:0">Modello didattico: 32 blocchi, dimensione 4096, feed-forward 16384, vocabolario 32.000, circa 8,85 miliardi di parametri.</p>
+</aside>
+</div></main>
+
+<style>
+dialog.mxd{width:min(760px,calc(100% - 32px));max-height:calc(100% - 32px);border:0;border-radius:18px;padding:22px;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+dialog.mxd::backdrop{background:rgba(11,23,38,.6)}
+.mxh{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.mxh h3{font-size:24px}
+.x{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:none;display:grid;place-items:center}
+.mxg{display:grid;grid-template-columns:7.5em repeat(6,46px) 28px 22px 64px;gap:5px;align-items:center;min-width:max-content;margin:16px 0 10px;font-size:13px}
+.mxg .lb{font-weight:500;white-space:nowrap}
+.mxg .c{height:34px;border-radius:6px;display:grid;place-items:center;font-variant-numeric:tabular-nums;border:2px solid transparent;transition:transform .15s,border-color .15s}
+.mxg .c.hv{background:light-dark(#fff1e6,#3a2412)}
+.mxg .c.hit{border-color:var(--acc);transform:scale(1.12)}
+.mxg .dots{color:var(--mut);text-align:center}
+.mxg .o{height:34px;border-radius:6px;border:2px dashed var(--line);display:grid;place-items:center;font-weight:600}
+.mxg .o.done{border:2px solid var(--acc);background:var(--acc);color:#10223a;animation:pop .4s}
+.mxg .r.act{font-weight:700;color:light-dark(#c4510a,#ff9a4d)}
+.mxg .sep{grid-column:1/-1;height:1px;background:var(--line);margin:4px 0}
+.mxg .more{grid-column:1/-1;color:var(--mut)}
+@keyframes pop{0%{transform:scale(.6)}70%{transform:scale(1.15)}100%{transform:scale(1)}}
+.calc{min-height:3em;margin:6px 0 12px;font-family:ui-monospace,Menlo,monospace;font-size:14px;padding:10px 12px;border-radius:10px;background:var(--panel)}
+.mxb{display:flex;flex-wrap:wrap;gap:8px}
+.mxb .draw{padding:6px 16px}
+</style>
+<dialog class="mxd" id="mxd" aria-labelledby="mxt">
+<div class="mxh"><h3 id="mxt">Logit = W · h</h3><button class="x" id="mxClose" aria-label="Chiudi"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" style="stroke:currentColor;stroke-width:2;stroke-linecap:round"><path d="M3 3l12 12M15 3L3 15"/></svg></button></div>
+<p class="sd" style="margin-top:8px">In alto c'è h, il vettore dell'ultimo token, messo in riga per allinearlo alle colonne. Sotto, alcune righe di W: una per token del vocabolario. Il logit di un token è il prodotto scalare tra la sua riga e h: moltiplichi elemento per elemento e sommi.</p>
+<div class="scroll"><div class="mxg" id="mxg"></div></div>
+<p class="calc" id="calc" aria-live="polite"></p>
+<div class="mxb"><button class="draw" id="mxPlay">Riavvia animazione</button><button class="ghost" id="mxEnd">Salta alla fine</button></div>
+<p class="note">W ha 32.000 righe e 4096 colonne: qui ne vedi 5 e 6, con valori di esempio. Sulla GPU tutte le righe si calcolano insieme, in un'unica moltiplicazione matrice-vettore.</p>
+</dialog>
+
+<style>
+.opb{background:none;color:inherit;min-height:44px;cursor:pointer;font-size:13px}
+.opb b{text-decoration:underline;text-underline-offset:3px}
+.opb:hover{border-style:solid}
+.atn{font-size:14px;color:var(--mut);margin:0}
+.dots2{display:flex;gap:6px;margin:10px 0 4px}
+.dots2 i{width:28px;height:6px;border-radius:3px;background:var(--line)}
+.dots2 i.on{background:var(--ink)}
+.atS{min-height:260px;padding:16px;border-radius:14px;background:var(--panel);margin:12px 0;display:flex;flex-wrap:wrap;gap:14px 20px;align-items:center;justify-content:center}
+.am{display:grid;gap:4px;align-items:center;font-size:13px}
+.am .lb{font-weight:500;white-space:nowrap;padding-right:6px}
+.am .hd{color:var(--mut);text-align:center;font-size:13px}
+.am .c{height:30px;min-width:40px;border-radius:5px;display:grid;place-items:center;font-variant-numeric:tabular-nums;padding:0 4px}
+.am .dots{color:var(--mut);text-align:center}
+.mc{display:flex;flex-direction:column;align-items:center;gap:6px}
+.mc figcaption{font-size:13px;color:var(--mut);text-align:center}
+.mc figcaption b{color:var(--ink)}
+.op2{font-family:Outfit,sans-serif;font-size:22px;color:var(--mut)}
+.in{animation:fu .45s both}
+@keyframes fu{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.msk{background:repeating-linear-gradient(45deg,var(--frz) 0 5px,var(--bg) 5px 9px);color:var(--mut)}
+.strip{display:grid;grid-template-columns:4.5em repeat(32,minmax(0,1fr));gap:2px;width:min(100%,560px);align-items:center;font-size:13px}
+.strip i{height:22px;border-radius:2px}
+.wrow{display:grid;grid-template-columns:9em repeat(6,40px);gap:4px;align-items:center;font-size:13px}
+</style>
+<dialog class="mxd" id="atd" aria-labelledby="atH">
+<div class="mxh"><h3 id="atH">Dentro l'attention</h3><button class="x" id="atClose" aria-label="Chiudi"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" style="stroke:currentColor;stroke-width:2;stroke-linecap:round"><path d="M3 3l12 12M15 3L3 15"/></svg></button></div>
+<p class="atn" id="atN"></p>
+<div class="dots2" id="atD" aria-hidden="true"></div>
+<p class="sd" id="atP" style="font-size:15px;color:var(--ink)" aria-live="polite"></p>
+<div class="scroll"><div class="atS" id="atS"></div></div>
+<div class="mxb"><button class="ghost" id="atPrev">Indietro</button><button class="draw" id="atNext">Avanti</button></div>
+<p class="note">Frase «La pizza del», 32 teste da 128. Di ogni vettore da 4096 vedi 6 numeri; tutti i valori sono di esempio. Frecce sinistra e destra per scorrere i passi.</p>
+</dialog>
+
+<script>
+{
+const D=4096,F=16384,L=32,V=32000,RS=[1,2,4,8,16,32,64],T4=15e9;
+const M=[
+{n:'q_proj',g:'a',o:D,i:D,t:'Proietta ogni token nella sua «domanda»: cosa sto cercando negli altri token?'},
+{n:'k_proj',g:'a',o:D,i:D,t:'Proietta ogni token nella sua «chiave»: cosa offro a chi mi cerca?'},
+{n:'v_proj',g:'a',o:D,i:D,t:'Proietta ogni token nel «valore»: l’informazione che passa davvero agli altri.'},
+{n:'o_proj',g:'a',o:D,i:D,t:'Ricombina in un unico vettore quello che l’attention ha raccolto.'},
+{n:'gate_proj',g:'f',o:F,i:D,t:'Allarga il vettore a 16384 e decide quali «neuroni» far passare.'},
+{n:'up_proj',g:'f',o:F,i:D,t:'Allarga il vettore a 16384: lo spazio dove il feed-forward lavora.'},
+{n:'down_proj',g:'f',o:D,i:F,t:'Richiude da 16384 a 4096 e riporta il risultato nel flusso del modello.'}];
+const S={lvl:1,br:'blk',blk:12,mod:'q_proj',tgt:'all',ri:4,prec:'qlora'};
+const $=id=>document.getElementById(id);
+const nf=n=>Math.round(n).toLocaleString('it-IT');
+const gb=b=>(b/1e9).toLocaleString('it-IT',{maximumFractionDigits:b<1e10?1:0})+' GB';
+const mbf=b=>b<1e9?(b/1e6).toLocaleString('it-IT',{maximumFractionDigits:b<1e7?2:1})+' MB':gb(b);
+const act=m=>S.tgt==='all'||(S.tgt==='attn'&&m.g==='a');
+const r=()=>RS[S.ri];
+const LIN=L*M.reduce((s,m)=>s+m.o*m.i,0),EMB=2*V*D,TOT=LIN+EMB;
+
+function stack(){
+const ids=[1,2,3,0,30,31,32];
+$('stack').innerHTML=ids.map(b=>b?`<button class="blk" data-b="${b}"><b>Blocco ${b}</b><span class="cells" aria-hidden="true">${M.map(m=>`<i class="${m.g}${act(m)?' on':''}"></i>`).join('')}</span></button>`:`<div class="gap">⋮ altri 26 blocchi identici</div>`).join('');
+}
+function crumbs(){
+const it=(S.br==='lmh'?[['Modello',1],['LM head',2]]:[['Modello',1],['Blocco '+S.blk,2],[S.mod,3]]).slice(0,S.lvl);
+$('crumbs').innerHTML=it.map(([t,l],k)=>`<button data-l="${l}"${l===S.lvl?' aria-current="page"':''}>${t}</button>`).join('<span aria-hidden="true">›</span>');
+}
+function l2(){
+$('l2t').textContent='Dentro il blocco '+S.blk;
+$('l2in').textContent=S.blk===1?'x arriva dall’embedding':'x arriva dal blocco '+(S.blk-1);
+$('l2out').textContent=S.blk===L?'x aggiornato va alla LM head':'x aggiornato va al blocco '+(S.blk+1);
+requestAnimationFrame(drawRes);
+document.querySelectorAll('.pj').forEach(b=>{const m=M.find(x=>x.n===b.dataset.m);b.classList.toggle('on',act(m));b.setAttribute('aria-label',`${m.n}, ${act(m)?'con adapter LoRA':'congelato'}`)});
+}
+function l3(){
+const m=M.find(x=>x.n===S.mod),on=act(m),rr=r(),q=S.prec==='qlora';
+$('l3t').textContent=m.n+' · blocco '+S.blk;
+$('l3c').textContent=m.g==='a'?'Attention':'Feed-forward';$('l3c').className='chip '+m.g;
+$('l3d').textContent=`${m.t} È una matrice da ${nf(m.o)} × ${nf(m.i)} pesi (uscita × ingresso). In LoRA resta congelata; accanto le si affiancano due matrici sottili, A e B, che sono le uniche ad addestrarsi.`;
+$('l3box').classList.toggle('off',!on);
+const s=230/Math.max(m.o,m.i),th=4+rr*1.6;
+Object.assign($('fW').style,{width:m.i*s+'px',height:m.o*s+'px'});
+Object.assign($('fB').style,{width:th+'px',height:m.o*s+'px'});
+Object.assign($('fA').style,{width:m.i*s+'px',height:th+'px'});
+$('fW').classList.toggle('q',q);$('fW').textContent=q?'NF4':'fp16';
+$('cW').textContent=`${nf(m.o)}×${nf(m.i)} · congelata`;
+$('pW').textContent=`${mbf(m.o*m.i*(q?.5:2))} in memoria (${q?'4 bit':'16 bit'})`;
+$('cB').textContent=`${nf(m.o)}×${rr}`;$('cA').textContent=`${rr}×${nf(m.i)}`;
+const w=m.o*m.i,ab=rr*(m.o+m.i);
+$('sW').textContent=nf(w);
+$('sAB').textContent=on?nf(ab):'0';
+$('sR').textContent=on?(ab/w*100).toLocaleString('it-IT',{maximumFractionDigits:2})+'%':'—';
+$('qline').innerHTML=q?'<b>QLoRA</b>: W è salvata a 4 bit (NF4) e a ogni passo viene dequantizzata al volo in 16 bit solo per il calcolo. A e B restano a 16 bit.':'<b>LoRA</b>: W resta a 16 bit (fp16). Passa a QLoRA per vederla compressa a 4 bit.';
+$('mods').innerHTML=M.map(x=>`<button data-m="${x.n}" class="${act(x)?'on':''}"${x.n===S.mod?' aria-current="true"':''}>${x.n}</button>`).join('');
+}
+function drawRes(){
+const R=$('res');if(!R||R.offsetParent===null)return;
+const B=R.getBoundingClientRect(),W=B.width,Hh=B.height;
+const g=id=>{const r=$(id).getBoundingClientRect();return{l:r.left-B.left,r:r.right-B.left,t:r.top-B.top,b:r.bottom-B.top,cx:(r.left+r.right)/2-B.left,cy:(r.top+r.bottom)/2-B.top}};
+const X=Math.round(R.querySelector('.rcol').getBoundingClientRect().width*.45);
+const I=g('l2in'),O=g('l2out'),n1=g('n1'),n2=g('n2'),a=g('ga'),f=g('gf');
+const p1=a.b-30,p2=f.b-30;
+const mk=(id,c)=>`<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:${c}"/></marker>`;
+const ln=(d,c,w,m)=>`<path d="${d}" style="fill:none;stroke:${c};stroke-width:${w};stroke-linecap:round;stroke-linejoin:round"${m?` marker-end="url(#${m})"`:''}/>`;
+const tx=(x,y,t,o='')=>`<text x="${x}" y="${y}" ${o} style="fill:var(--mut);font-size:13px;font-family:Inter,sans-serif">${t}</text>`;
+const plus=y=>`<circle cx="${X}" cy="${y}" r="13" style="fill:var(--bg);stroke:var(--ink);stroke-width:2.5"/>${ln(`M${X-6} ${y}H${X+6}M${X} ${y-6}V${y+6}`,'var(--ink)',2.5)}`;
+const into=(n,c,m)=>ln(`M${X+6} ${n.cy}H${n.l-6}`,c,2,m)+tx((X+n.l)/2,n.cy-10,'entra nel ramo','text-anchor="middle"')+`<circle cx="${X}" cy="${n.cy}" r="5" style="fill:${c}"/>`;
+const back=(grp,y,c,m)=>{const gap=grp.l-X-16;return ln(`M${grp.l} ${y}H${X+16}`,c,2,m)+(gap>70?tx((X+16+grp.l)/2,y-10,gap>130?'+ correzione':'+ Δ','text-anchor="middle"'):'')};
+const rot=(y1,y2)=>y2-y1>200?tx(X-12,(y1+y2)/2,'x prosegue intatto',`text-anchor="middle" transform="rotate(-90 ${X-12} ${(y1+y2)/2})"`):'';
+const attn='var(--attnB)',ffn='var(--ffn)';
+$('rsv').setAttribute('viewBox',`0 0 ${W} ${Hh}`);
+$('rsv').innerHTML=`<defs>${mk('mI','var(--ink)')}${mk('mA',attn)}${mk('mF',ffn)}</defs>`+
+ln(`M${I.l} ${I.cy}H${X}V${p1-15}`,'var(--ink)',4)+ln(`M${X} ${p1+15}V${p2-15}`,'var(--ink)',4)+ln(`M${X} ${p2+15}V${O.cy}H${O.l-4}`,'var(--ink)',4,'mI')+
+rot(n1.cy,p1)+rot(n2.cy,p2)+
+into(n1,attn,'mA')+into(n2,ffn,'mF')+back(a,p1,attn,'mA')+back(f,p2,ffn,'mF')+plus(p1)+plus(p2);
+}
+const roRes=new ResizeObserver(drawRes);roRes.observe($('res'));
+function panel(){
+const rr=r(),pa=S.tgt==='none'?0:L*M.filter(act).reduce((s,m)=>s+rr*(m.o+m.i),0);
+$('rout').textContent=rr;$('rank').setAttribute('aria-valuetext','r = '+rr);
+document.querySelectorAll('#tgt button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S.tgt));
+document.querySelectorAll('#prec button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S.prec));
+$('pa').textContent=pa?nf(pa):'0';
+$('pct').innerHTML=pa?`<b>${(pa/(TOT+pa)*100).toLocaleString('it-IT',{maximumFractionDigits:2})}%</b> del modello · file dell'adapter ≈ <b>${mbf(pa*2)}</b>`:'Nessun adapter: con LoRA spento non si addestra nulla.';
+const ad=pa*16,rows=[['Full fine-tuning',TOT*16,'full'],['LoRA, base fp16',TOT*2+ad,'lora'],['QLoRA, base NF4',LIN*.5+EMB*2+ad,'qlora']],mx=TOT*16;
+$('mem').innerHTML=rows.map(([t,b,k])=>`<div class="mb${k===S.prec?' cur':''}"><div class="lb"><span>${t}</span><span>${gb(b)}</span></div><div class="tr"><div class="fl" style="width:${Math.max(b/mx*100,1)}%"></div><div class="t4" style="left:${T4/mx*100}%" aria-hidden="true"></div></div></div>`).join('');
+}
+function go(){
+$('l1').hidden=S.lvl!==1;$('l2').hidden=!(S.lvl===2&&S.br==='blk');$('l4').hidden=!(S.lvl===2&&S.br==='lmh');$('l3').hidden=S.lvl!==3;
+crumbs();panel();
+if(S.lvl===1)stack();if(S.lvl===2&&S.br==='blk')l2();if(S.lvl===3)l3();
+}
+function nav(l){S.lvl=l;go();$('crumbs').querySelector('[aria-current]')?.focus({preventScroll:true});}
+$('stack').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(b){S.br='blk';S.blk=+b.dataset.b;nav(2)}});
+$('toLm').addEventListener('click',()=>{S.br='lmh';nav(2)});
+$('l2').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b){S.mod=b.dataset.m;nav(3)}});
+$('mods').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b){S.mod=b.dataset.m;go()}});
+$('crumbs').addEventListener('click',e=>{const b=e.target.closest('[data-l]');if(b)nav(+b.dataset.l)});
+$('tgt').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){S.tgt=b.dataset.v;go()}});
+$('prec').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){S.prec=b.dataset.v;go()}});
+$('rank').addEventListener('input',e=>{S.ri=+e.target.value;go()});
+const C=[['Programmatore',6.1],['giorno',4.2],['forno',3.6],['sabato',3.0],['mese',2.5]];
+const H={T:1,dec:'greedy',last:-1,hist:[]};
+const f2=x=>(Math.abs(x)<0.005?0:x).toLocaleString('it-IT',{minimumFractionDigits:2,maximumFractionDigits:2});
+const probs=()=>{const e=C.map(([,z])=>Math.exp(z/H.T)),s=e.reduce((a,b)=>a+b,0);return e.map(x=>x/s)};
+function lmh(){
+const p=probs(),top=p.indexOf(Math.max(...p)),sel=H.dec==='greedy'?top:H.last;
+$('tout').textContent=H.T.toLocaleString('it-IT',{minimumFractionDigits:1});
+$('lg').innerHTML=C.map(([t,z])=>`<div class="pr"><span>${t}</span><div style="width:${z/C[0][1]*100}%"></div><span>${z.toLocaleString('it-IT',{minimumFractionDigits:1})}</span></div>`).join('');
+$('pb').innerHTML=C.map(([t],k)=>`<div class="pr${k===sel?' top':''}"><span>${t}</span><div style="width:${Math.max(p[k]*100,1)}%"></div><span>${f2(p[k])}</span></div>`).join('');
+document.querySelectorAll('#dec button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===H.dec));
+$('draw').hidden=H.dec==='greedy';
+$('pick').innerHTML=H.dec==='greedy'?`Scelto: <b>${C[top][0]}</b>, ogni volta lo stesso.`:H.last<0?'Premi «Estrai» più volte e guarda cosa esce.':`Estratto: <b>${C[H.last][0]}</b>`;
+$('hist').innerHTML=H.dec==='sample'?H.hist.map(k=>`<span>${C[k][0]}</span>`).join(''):'';
+}
+$('temp').addEventListener('input',e=>{H.T=+e.target.value/10;H.hist=[];H.last=-1;lmh()});
+$('dec').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){H.dec=b.dataset.v;H.hist=[];H.last=-1;lmh()}});
+$('draw').addEventListener('click',()=>{const p=probs();let u=Math.random(),k=0;while(k<p.length-1&&(u-=p[k])>0)k++;H.last=k;H.hist=[k,...H.hist].slice(0,12);lmh()});
+lmh();
+const HV=[0.9,-0.4,1.3,0.2,-1.1,0.6];
+const WR=[[0.8,-0.5,1.1,0.3,-0.9,0.7],[0.2,0.6,0.4,-0.3,0.1,0.5],[-0.3,0.2,0.5,0.4,-0.2,0.1],[0.1,-0.7,-0.2,0.6,0.3,-0.4],[-0.6,0.1,0.2,-0.5,0.4,0.3]];
+const f1=x=>x.toLocaleString('it-IT',{minimumFractionDigits:1,maximumFractionDigits:1});
+const tint=v=>`background:color-mix(in srgb,${v>0?'#4fb3e8':'#8a9bb0'} ${Math.round(Math.abs(v)*55+10)}%,transparent)`;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sleep=ms=>new Promise(r=>setTimeout(r,reduce?0:ms));
+let run=0;
+function mxBuild(){
+let g=`<span class="lb">h</span>${HV.map((v,c)=>`<span class="c hv" id="h${c}">${f1(v)}</span>`).join('')}<span class="dots">…</span><span></span><span class="dots">logit</span><div class="sep"></div>`;
+g+=WR.map((row,r)=>`<span class="lb r" id="r${r}">${C[r][0]}</span>${row.map((v,c)=>`<span class="c" id="w${r}_${c}" style="${tint(v)}">${f1(v)}</span>`).join('')}<span class="dots">…</span><span class="dots">=</span><span class="o" id="o${r}">?</span>`).join('');
+g+=`<span class="more">⋮ altre 31.995 righe, una per ogni altro token del vocabolario</span>`;
+$('mxg').innerHTML=g;
+}
+function mxFill(){run++;WR.forEach((_,r)=>{const o=$('o'+r);o.textContent=f1(C[r][1]);o.classList.add('done');$('r'+r).classList.remove('act')});document.querySelectorAll('#mxg .hit').forEach(x=>x.classList.remove('hit'));$('calc').textContent='Fatto: 5 logit pronti per la softmax. Il più alto è «Programmatore», perché la sua riga è la più allineata a h.'}
+async function mxPlay(){
+const id=++run;mxBuild();
+for(let r=0;r<WR.length;r++){
+$('r'+r).classList.add('act');let s=0;
+for(let c=0;c<6;c++){
+if(id!==run)return;
+const w=WR[r][c],h=HV[c],a=$('w'+r+'_'+c),b=$('h'+c);a.classList.add('hit');b.classList.add('hit');
+s+=w*h;$('calc').textContent=`${C[r][0]}: ${f1(w)} × ${f1(h)} = ${f2(w*h)}   ·   somma parziale ${f2(s)}`;
+await sleep(r===0?520:240);a.classList.remove('hit');b.classList.remove('hit');
+}
+if(id!==run)return;
+$('calc').textContent=`${C[r][0]}: somma parziale ${f2(s)} + altri 4.090 termini nascosti = logit ${f1(C[r][1])}`;
+const o=$('o'+r);o.textContent=f1(C[r][1]);o.classList.add('done');
+await sleep(r===0?1400:800);
+if(id!==run)return;
+$('r'+r).classList.remove('act');
+}
+if(id===run)mxFill();
+}
+function mxOpen(){const d=$('mxd');try{d.showModal()}catch(e){d.setAttribute('open','')}mxPlay()}
+$('openMx').addEventListener('click',mxOpen);$('openMx2').addEventListener('click',mxOpen);
+$('mxClose').addEventListener('click',()=>{run++;const d=$('mxd');try{d.close()}catch(e){d.removeAttribute('open')}});
+$('mxd').addEventListener('close',()=>{run++});
+$('mxPlay').addEventListener('click',mxPlay);$('mxEnd').addEventListener('click',mxFill);
+const TK=['La','pizza','del'],CQ='var(--attnB)',CK='var(--ffn)',CV='#d06a87',CX='var(--mut)';
+const X=[[0.8,-0.3,1.1,0.2,-0.6,0.4],[0.5,0.9,-0.4,1.2,0.1,-0.7],[-0.2,0.3,0.6,-0.5,0.9,0.2]];
+const Q=[[0.4,0.7,-0.2,0.3,0.1,-0.5],[0.6,-0.1,0.8,0.2,-0.4,0.3],[0.9,0.5,0.1,-0.6,0.7,0.2]];
+const K=[[0.3,-0.4,0.5,0.6,-0.2,0.1],[0.8,0.6,-0.3,0.4,0.9,0.5],[-0.1,0.2,0.7,-0.3,0.1,0.6]];
+const VV=[[0.2,-0.5,0.4,0.1,0.3,-0.2],[0.9,0.6,-0.3,0.8,-0.1,0.5],[-0.1,0.2,0.1,-0.4,0.2,0.1]];
+const SC=[[2.1,1.5,0.7],[0.8,1.2,1.9],[0.3,2.0,0.4]];
+const XO=[[2.1,-0.8,2.9,0.5,-1.6,1.1],[1.3,2.4,-1.1,3.2,0.3,-1.9],[-0.5,0.8,1.6,-1.3,2.4,0.5]];
+const DL=[[0.1,0.3,-0.2,0.0,0.2,-0.1],[0.2,-0.1,0.1,0.3,-0.2,0.1],[0.6,0.4,-0.2,0.5,0.1,0.3]];
+const WT=SC.map((r,i)=>{const e=r.map((z,j)=>j<=i?Math.exp(z):0),s=e.reduce((a,b)=>a+b,0);return e.map(x=>x/s)});
+const tt=(c,v,cap=45)=>`background:color-mix(in srgb,${c} ${Math.round(Math.min(1,Math.abs(v))*cap+10)}%,transparent)`;
+const dl=ms=>`animation-delay:${ms}ms`;
+const mt=(rows,c,d=0,cap=45)=>`<div class="am" style="grid-template-columns:auto repeat(6,40px) 20px">${rows.map((r,i)=>`<span class="lb">${TK[i]}</span>${r.map((v,j)=>`<span class="c in" style="${tt(c,v/(cap>45?3:1.2))};${dl(d+(i*6+j)*22)}">${f1(v)}</span>`).join('')}<span class="dots">…</span>`).join('')}</div>`;
+const fg=(inner,cap)=>`<figure class="mc" style="margin:0">${inner}<figcaption>${cap}</figcaption></figure>`;
+const sq=k=>`<div class="am" style="grid-template-columns:auto repeat(3,64px)${k==='soft'?' 44px':''}"><span class="hd"></span>${TK.map(t=>`<span class="hd">${t}</span>`).join('')}${k==='soft'?'<span class="hd">somma</span>':''}${SC.map((r,i)=>`<span class="lb">${TK[i]}</span>${r.map((z,j)=>{const m=j>i,de=dl((i*3+j)*90);if(k==='raw')return `<span class="c in" style="${tt(CQ,z/2.2)};${de}">${f1(z)}</span>`;if(m)return `<span class="c msk in" style="${k==='mask'?de:''}">−∞</span>`;if(k==='mask')return `<span class="c" style="${tt(CQ,z/2.2)}">${f1(z)}</span>`;return `<span class="c in" style="${tt('var(--acc)',WT[i][j],70)};${de}">${f2(WT[i][j])}</span>`}).join('')}${k==='soft'?'<span class="hd">= 1</span>':''}`).join('')}</div>`;
+const strip=(lbl,c,all)=>`<div class="strip"><span class="lb">${lbl}</span>${Array.from({length:32},(_,k)=>`<i class="in" style="background:${k===0||all?c:'var(--frz)'};${dl(k*20)}"></i>`).join('')}</div>`;
+const AT=[
+{t:'Si parte da X',p:'Dal flusso residuo arriva x, RMSNorm lo normalizza e nel ramo entra <b>X</b>: una riga per token, 3 × 4096.',v:()=>fg(mt(X,CX),'<b>X</b> · 3 × 4096')},
+{t:'Tre proiezioni: Q, K e V',p:'La stessa X viene moltiplicata per tre matrici diverse: tre «lenti» sullo stesso token. <b>Q</b> serve a cercare, <b>K</b> a farsi trovare, <b>V</b> è il contenuto da passare. Nessuno programma questi ruoli: emergono dall’addestramento, da come Q, K e V vengono usate dopo.',v:()=>fg(mt(X,CX),'<b>X</b>')+'<span class="op2">→</span><div style="display:flex;flex-direction:column;gap:10px">'+fg(mt(Q,CQ,200),'<b>Q</b> = X · W_q (q_proj)')+fg(mt(K,CK,700),'<b>K</b> = X · W_k (k_proj)')+fg(mt(VV,CV,1200),'<b>V</b> = X · W_v (v_proj)')+'</div>'},
+{t:'Divisione in 32 teste',p:'I 4096 numeri di ogni riga si dividono in 32 blocchi da 128. Ogni testa lavora per conto suo, in parallelo, sul proprio blocco. Seguiamo la testa 1, che ha Q₁, K₁ e V₁ da 3 × 128.',v:()=>'<div style="display:grid;gap:10px;width:100%;justify-items:center">'+strip('Q',CQ)+strip('K',CK)+strip('V',CV)+'<p class="note" style="margin:4px 0 0">Il primo blocco colorato è la testa 1. Prima del confronto, RoPE «ruota» Q₁ e K₁ in base alla posizione del token.</p></div>'},
+{t:'Punteggi: chi guarda chi',p:'Ogni query si confronta con ogni key con un prodotto scalare, diviso per √128 ≈ 11,3. Esce una matrice 3 × 3: <b>la riga è chi guarda, la colonna chi viene guardato</b>.',v:()=>fg(sq('raw'),'Q₁ · K₁ᵀ / √128 · 3 × 3')},
+{t:'Maschera causale',p:'Un token non può guardare quelli che vengono dopo: sopra la diagonale i punteggi diventano −∞. «La» vede solo sé stesso, «pizza» vede «La» e sé, «del» vede tutti.',v:()=>fg(sq('mask'),'punteggi mascherati')},
+{t:'Softmax, riga per riga',p:'Ogni riga diventa un insieme di pesi che sommano a 1, e il −∞ diventa esattamente 0. Questa testa ha deciso che <b>«del» prende informazione soprattutto da «pizza»</b>.',v:()=>fg(sq('soft'),'pesi di attenzione')},
+{t:'Media pesata dei value',p:'Ogni riga dei pesi diventa una miscela dei value: è qui che <b>l’informazione si sposta</b> da un token all’altro. Quante righe si calcolano dipende dal momento: scegli qui sotto.',v:()=>{const cell=(t,v,c,cap)=>`<span class="c" style="${tt(c,v,cap)};height:28px;border-radius:5px;display:grid;place-items:center">${t}</span>`;const inf=atMode==='inf';const blk=r=>{const tok=TK[r],w=WT[r].map(x=>Math.round(x*100)/100),pr=(i,j)=>Math.round(w[i]*VV[i][j]*100)/100,res=VV[0].map((_,j)=>w.reduce((s,x,i)=>s+pr(i,j),0));if(inf&&r<2)return `<div class="in" style="${dl(r*200)};padding:10px 12px;border-radius:10px;border:2px dashed var(--line);color:var(--mut);font-size:14px">«${tok}»: nessun ricalcolo. Le sue key e i suoi value sono già nel <b>KV cache</b>.</div>`;return `<div class="in" style="${dl(inf?400:r*700)};display:grid;gap:4px">`+TK.map((t,i)=>i>r?`<div class="wrow" style="opacity:.45"><span>0 × V(${t})</span><span style="grid-column:span 6;font-size:13px;color:var(--mut)">mascherato: «${tok}» non vede «${t}»</span></div>`:`<div class="wrow"><span>${f2(w[i])} × V(${t})</span>${VV[i].map((v,j)=>cell(f2(pr(i,j)),pr(i,j),CV,45)).join('')}</div>`).join('')+`<div class="wrow" style="border-top:2px solid var(--line);padding-top:6px;font-weight:600"><span>= nuovo «${tok}»</span>${res.map(v=>cell(f2(v),v*1.4,'var(--acc)',70)).join('')}</div></div>`};const note=inf?'<b>Inferenza, decoding</b>: entra solo il token nuovo, quindi si calcola solo la sua riga (1 × 3). Key e value dei token precedenti arrivano dal KV cache, e per scegliere il prossimo token la LM head userà solo questa riga. Il prompt iniziale (prefill) si elabora invece tutto insieme, una volta sola, come in addestramento.':'<b>Addestramento</b>: tutte le righe si calcolano insieme, in parallelo. Ogni token riceve il suo nuovo vettore, perché ogni posizione deve predire il proprio token successivo.';return `<div style="display:grid;gap:14px;width:100%;max-width:620px"><div class="seg" id="atM" role="group" aria-label="Momento"><button data-am="train" aria-pressed="${!inf}">Addestramento</button><button data-am="inf" aria-pressed="${inf}">Inferenza (decoding)</button></div><p class="note" style="margin:0;font-size:14px;color:var(--ink)">${note}</p>`+TK.map((_,r)=>blk(r)).join('')+'</div>'}},
+{t:'Teste riunite, o_proj e residuo',p:'Le 32 teste producono ciascuna 3 × 128; affiancate tornano 3 × 4096. <b>o_proj</b> le mescola e produce la correzione <b>Δ</b>, che si somma all’<b>x originale</b>, non a quello normalizzato.',v:()=>'<div style="display:grid;gap:6px;width:100%;justify-items:center">'+strip('teste','var(--acc)',true)+'<p class="note" style="margin:0">32 × 128 affiancati = 4096, poi × W_o (o_proj)</p></div>'+fg(mt(XO,CX,700,90),'<b>x</b> originale')+'<span class="op2">+</span>'+fg(mt(DL,'var(--acc)',1100),'<b>Δ</b> dall’attention')+'<span class="op2">=</span>'+fg(mt(XO.map((r,i)=>r.map((v,j)=>v+DL[i][j])),CX,1500,90),'<b>x</b> aggiornato')}
+];
+let ai=0,atMode='train';
+function atRender(){
+const st=AT[ai];
+$('atN').textContent=`Passo ${ai+1} di ${AT.length}`;
+$('atH').textContent=st.t;
+$('atD').innerHTML=AT.map((_,k)=>`<i class="${k<=ai?'on':''}"></i>`).join('');
+$('atP').innerHTML=st.p;$('atS').innerHTML=st.v();
+$('atPrev').disabled=ai===0;$('atNext').textContent=ai===AT.length-1?'Ricomincia':'Avanti';
+}
+$('openAt').addEventListener('click',()=>{ai=0;atRender();const d=$('atd');try{d.showModal()}catch(e){d.setAttribute('open','')}});
+$('atClose').addEventListener('click',()=>{const d=$('atd');try{d.close()}catch(e){d.removeAttribute('open')}});
+$('atS').addEventListener('click',e=>{const b=e.target.closest('[data-am]');if(b){atMode=b.dataset.am;atRender()}});
+$('atPrev').addEventListener('click',()=>{if(ai>0){ai--;atRender()}});
+$('atNext').addEventListener('click',()=>{ai=ai===AT.length-1?0:ai+1;atRender()});
+$('atd').addEventListener('keydown',e=>{if(e.key==='ArrowRight'){ai=Math.min(AT.length-1,ai+1);atRender()}if(e.key==='ArrowLeft'){ai=Math.max(0,ai-1);atRender()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&($('mxd').open||$('atd').open))return;if(e.key==='Escape'&&S.lvl>1&&!e.target.closest('input'))nav(S.lvl-1)});
+go();
+}
+</script>
+</body>
+</html>
